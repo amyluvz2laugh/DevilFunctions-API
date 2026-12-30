@@ -660,7 +660,6 @@ async function handleNoMercy({ selectedText, temptation, authorModels, catalystT
   }
 
   const t = getTemptation(temptation, authorModels);
-  systemPrompt += `\n\n${t.note}`;
   console.log(`🌡️ Temptation level: ${t.name}`);
 
    // OPTIONAL editing brief from catalyst tags: never required, never blocks the edit
@@ -682,7 +681,7 @@ async function handleNoMercy({ selectedText, temptation, authorModels, catalystT
   const messages = [
     {
       role: "system",
-      content: `You are an editor who helps the author cut fat off the story. Remove repeition, overused words, phrases, redundant metaphors and descriptions. Keep sentence opening varying. Keep the core text and preserve its voice. Prioritize drag spots. \n\n${t.note}${feralNote}${briefNote}`
+      content: `You are an editor who helps the author cut fat off the story. Remove repeition, overused words, phrases, redundant metaphors and descriptions. Keep sentence opening varying. Keep the core text and preserve its voice. Prioritize drag spots. \n\n${t.note}${briefNote}`
     },
     {
       role: "user",
@@ -692,7 +691,7 @@ async function handleNoMercy({ selectedText, temptation, authorModels, catalystT
     }
   ];
 
-  return await callAI(messages, 5500, 'noMercy', t.temp, t.chain);
+  return await callAI(messages,  t.temp, 5500, 'noMercy', t.chain);
 }
 
 // ============================================
@@ -705,7 +704,6 @@ async function handleInvoke({ userPrompt, contextBefore, contextAfter, character
   const wraith = wraithrecordTags ?? wraithTags;
   const lore = lorebookTags ?? loreTags;
   console.log("🏷️ Tags received:", { wraith, lore });
-  console.log(`🐺 Feral mode: ${feralMode ? 'ON' : 'off'}`);
   
   // Get context from Wix
   const [characterContext, catalystIntel, wraithIntel, loreIntel] = await Promise.all([
@@ -766,13 +764,12 @@ async function handleIntensify({ selectedText, temptation, authorModels }) {
   }
 
  const t = getTemptation(temptation, authorModels);
-  systemPrompt += `\n\n${t.note}`;
   console.log(`🌡️ Temptation level: ${t.name}`);
   
   const messages = [
     {
       role: "system",
-      content: `You are a master of enhancement. Enhance the existing text. Only adding on and not removing. Add more show and less tell. Strengthen verbs, and deepen emotions. Enahance only whats needed. Return ONLY the enhanced text.\n\n${t.note}${feralNote}`
+      content: `You are a master of enhancement. Enhance the existing text. Only adding on and not removing. Add more show and less tell. Strengthen verbs, and deepen emotions. Enahance only whats needed. Return ONLY the enhanced text.\n\n${t.note}`
     },
     {
       role: "user",
@@ -780,7 +777,7 @@ async function handleIntensify({ selectedText, temptation, authorModels }) {
     }
   ];
   
-  return await callAI(messages, 0.8, 2500, 'intensify', t.chain);
+  return await callAI(messages, t.chain, 2500, 'intensify');
 }
 
 // ============================================
