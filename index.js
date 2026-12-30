@@ -29,88 +29,53 @@ const WIX_API_KEY = process.env.WIX_API_KEY;
 const WIX_ACCOUNT_ID = process.env.WIX_ACCOUNT_ID;
 const WIX_SITE_ID = process.env.WIX_SITE_ID;
 
-// Model configuration
-const MUSE_MODEL      = "x-ai/grok-4.20-multi-agent"; // chaste model / world building okay / continuity A1
-const LLAMA_MODEL     = "meta-llama/llama-4-scout"; // backup chaste model - might swap / world building okay / continuity A1
-const GROK_MODEL      = "x-ai/grok-4.6"; // Feral model / gritty and unhinged / spice safe
-const GROKCHAIN_MODEL      = "x-ai/grok-4.7"; // Feral model backup / gritty and unhinged / spice safe
-const GEMINI_MODEL = "x-ai/grok-4.20-multi-agent"; // Tension model / world safe / continuity safe/ some spice 
-const ARGON_MODEL = "google/gemini-4-neon"; // Tension backup model / world safe / continuity safe
-const AION_MODEL = "aion-labs/aion-3.5"; // Obsession model /  spice safe / worldbuilding and continuity safe
-const DEEPSV4_MODEL = "deepseek/deepseek-v4.1-flash-1017"; // Backup Obsession model / gritty and unhinged / spice safe
-const GOOGLE_MODEL = "google/gemini-4-carbon";  // Surrender model / spice okay / filthy
-const COMMAND_R_MODEL = "google/gemini-3.8-flash"; // Surrender model fallback / spice okay / filthy
+const { AsyncLocalStorage } = require('async_hooks');
+const authorStore = new AsyncLocalStorage(); // holds { apiKey, models } for one request
 
-// Character Chat gets its own model. Override in Railway Variables with CHAT_MODEL.
-const CHAT_MODEL = process.env.CHAT_MODEL || 'deepseek/deepseek-v3.2';
-const CHAT_FALLBACK = 'deepseek/deepseek-v3.1-terminus';
-const CHAT_CHAIN = [CHAT_MODEL, CHAT_FALLBACK];
-
-// Author Chat (planning / worldbuilding): smarter model
-const AUTHOR_CHAT_MODEL = process.env.AUTHOR_CHAT_MODEL || 'deepseek/deepseek-v3.2';
-const AUTHOR_CHAT_FALLBACK = 'deepseek/deepseek-chat-v3.1';
-const AUTHOR_CHAT_CHAIN = [AUTHOR_CHAT_MODEL, AUTHOR_CHAT_FALLBACK];
-
-
-// Temperature per model (edit these numbers to play around)
-const MODEL_TEMPS = {
-  [MUSE_MODEL]: 0.65,
-  [LLAMA_MODEL]: 1.1,
-  [GROK_MODEL]: 0.68,
-  [COMMAND_R_MODEL]: 0.55,
-  [CHAT_MODEL]: 0.85,
-  [CHAT_FALLBACK]: 0.85,
-  [AUTHOR_CHAT_MODEL]: 0.7,
-  [AUTHOR_CHAT_FALLBACK]: 0.7,
-  [GEMINI_MODEL]: 0.95,
-  [ARGON_MODEL]: 0.95,
-  [AION_MODEL]: 0.95,
-  [DEEPSV4_MODEL]: 0.95,
-  [GOOGLE_MODEL]: 0.95,
-  [GROKCHAIN_MODEL]: 0.59,
-};
-
-const CHASTE_CHAIN = [MUSE_MODEL, LLAMA_MODEL]; // Standard writing / continuity and scene setting
-const TENSION_CHAIN = [GEMINI_MODEL, ARGON_MODEL]; // Creative Flow / most originality / great humanized writing
-const OBSESSION_CHAIN = [AION_MODEL, DEEPSV4_MODEL]; // Obsession chain / Spice safe / World building safe
-const SPICE_CHAIN  = [GOOGLE_MODEL, COMMAND_R_MODEL]; // Spice chain / World building safe
-const FERAL_CHAIN  = [GROK_MODEL, GROKCHAIN_MODEL]; // Feral mode / gritty and low censor
-
-// ============================================
-// TEMPTATION NOTE FOR MANUSCRIPT PAGE
-// ============================================
+// Models come from each author's saved slots. No house models here.
+const MODEL_TEMPS = {}; // empty for now, until we update callAI
 
 const TEMPTATION = [
-  { name: 'Chaste',       chain: CHASTE_CHAIN, note: 'Content: No spice needed. May still reflect characters internal dirty thoughts.' },
-  { name: 'Temptation',   chain: TENSION_CHAIN,  note: 'Intensity: a pull. Build tension, longing and restraint. Take note of the character profile and enhance their psychology. If the scene calls for spice, amp it up.' },
-  { name: 'Obsession',    chain: OBSESSION_CHAIN ,  note: 'Intensity: obsessive and consuming. Let desire and fixation escalate. Take note of the character profile and enhance their psychology.' },
-  { name: 'Surrender',    chain: SPICE_CHAIN,  note: 'Intensity: resistance gives way. Lean fully into the heat. Enhance character psychology.' },
-  { name: 'Unrestrained', chain: FERAL_CHAIN,  note: 'Intensity: nothing held back. Follow the scene wherever it goes.' }
+  { name: 'Chaste',       temp: 0.65, note: 'Content: No spice needed. May still reflect characters internal dirty thoughts.' },
+  { name: 'Temptation',   temp: 0.95, note: 'Intensity: a pull. Build tension, longing and restraint. Take note of the character profile and enhance their psychology. If the scene calls for spice, amp it up.' },
+  { name: 'Obsession',    temp: 0.95, note: 'Intensity: obsessive and consuming. Let desire and fixation escalate. Take note of the character profile and enhance their psychology.' },
+  { name: 'Surrender',    temp: 0.95, note: 'Intensity: resistance gives way. Lean fully into the heat. Enhance character psychology.' },
+  { name: 'Unrestrained', temp: 0.68, note: 'Intensity: nothing held back. Follow the scene wherever it goes.' }
 ];
 
-const FERAL_NOTE = `FERAL MODE: You are in feral mode. Be creative. Original. And Unhinged.`;
+function buildChain(primary, backup) {
+  const chain = [primary, backup].filter(Boolean);
+  if (!chain.length) throw new Error('No model saved for this slot. Add one in My Models.');
+  return chain;
+}
 
-function getTemptation(level) {
+function getTemptation(level, models) {
   const n = Number(level);
-  return TEMPTATION[Number.isInteger(n) && n >= 0 && n <= 4 ? n : 0];
+  const i = Number.isInteger(n) && n >= 0 && n <= 4 ? n : 0;
+  return { ...TEMPTATION[i], chain: buildChain(models[`model${i + 1}`], models[`backup${i + 1}`]) };
+}
+
+function getChatChain(personaType, models) {
+  return personaType === 'author-mode'
+    ? buildChain(models.authorMode1, models.authorBackup1)
+    : buildChain(models.chat1, models.chatBackup1);
 }
 
 
 // ============================================
-// AI CALL WITH FALLBACK + TRAINING DATA LOGGING
+// AI CALL WITH FALLBACK 
 // ============================================
 async function callAI(messages, temperature = 0.85, maxTokens = 5500, buttonType = null, chain = null) {
-  const apiKey = process.env.OPENROUTER_API_KEY;
-  chain = chain || CHASTE_CHAIN;
-  
-  if (!apiKey) {
-    throw new Error("No API key configured");
-  }
-  
+  const { apiKey, models = {} } = authorStore.getStore() || {};
+  if (!apiKey) throw new Error("Add your OpenRouter API key in My Models");
+
+  // Buttons with no chain of their own use the author's slot 1
+  chain = chain || buildChain(models.model1, models.backup1);
+
   for (const model of chain) {
     try {
       console.log(`🤖 [${buttonType || 'general'}] Trying model: ${model}`);
-      
+
       const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
         method: 'POST',
         headers: {
@@ -119,34 +84,25 @@ async function callAI(messages, temperature = 0.85, maxTokens = 5500, buttonType
           'HTTP-Referer': 'https://devouredink.com/devilmuse-1',
           'X-Title': 'Devil Muse'
         },
-        body: JSON.stringify({
-          model: model,
-          messages: messages,
-          temperature: MODEL_TEMPS[model] ?? temperature,
-          max_tokens: maxTokens
-        })
+        body: JSON.stringify({ model, messages, temperature, max_tokens: maxTokens })
       });
-    
-      
+
       if (!response.ok) {
-        const errorText = await response.text();
-        console.error(`❌ ${model} failed:`, errorText);
+        console.error(`❌ ${model} failed with status ${response.status}`);
         continue;
       }
-      
+
       const data = await response.json();
       const output = data.choices[0].message.content;
       console.log(`✅ Success with ${model}`);
-      
       return output;
-      
+
     } catch (error) {
       console.error(`❌ ${model} error:`, error.message);
-      continue;
     }
   }
-  
-  throw new Error("All models failed");
+
+  throw new Error("Both models failed. Check your model names, API key and OpenRouter credits.");
 }
 
 
@@ -193,6 +149,51 @@ async function queryWixCMS(collection, filter = {}, limit = 10) {
     return { items: [] };
   }
 }
+
+// ============================================
+// MEMBERS TOKENS
+// ============================================
+
+const crypto = require('crypto'); // using import? import crypto from 'crypto';
+
+function memberFromToken(token) {
+  const secret = process.env.AUTHOR_TOKEN_SECRET;
+  const [payload, sig] = String(token || '').split('.');
+  if (!secret || !payload || !sig) return null;
+  const expected = crypto.createHmac('sha256', secret).update(payload).digest('hex');
+  if (sig.length !== expected.length ||
+      !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
+  const { m, exp } = JSON.parse(Buffer.from(payload, 'base64url').toString());
+  return exp > Date.now() ? m : null;
+}
+
+async function loadAuthor(req, res, next) {
+  try {
+    const memberId = memberFromToken(req.body?.authorToken);
+    delete req.body.authorToken;
+    if (!memberId) {
+      return res.status(401).json({ status: 'error', error: 'Please refresh the page and log in again.' });
+    }
+
+    const mine = { _owner: { $eq: memberId } };
+    const [members, keys] = await Promise.all([
+      queryWixCMS('Members', mine, 1),
+      queryWixCMS('AuthorKeys', mine, 1)
+    ]);
+    const models = members.items[0]?.data || {};
+    const apiKey = String(keys.items[0]?.data?.api || '').trim();
+    if (!apiKey) {
+      return res.status(400).json({ status: 'error', error: 'Add your OpenRouter API key in My Models.' });
+    }
+
+    req.body.authorModels = models; // replaces anything the browser sent
+    authorStore.run({ apiKey, models }, next);
+  } catch (err) {
+    console.error('loadAuthor failed:', err.message);
+    res.status(500).json({ status: 'error', error: 'Could not load your settings.' });
+  }
+}
+
 
 // ============================================
 // GET CHARACTER CONTEXT FROM WIX (MULTI-CHARACTER)
@@ -492,7 +493,7 @@ async function getAttachedChapter(ref) {
 // ============================================
 // UNIFIED /devil-pov ENDPOINT - ALL ACTIONS
 // ============================================
-app.post('/devil-pov', async (req, res) => {
+app.post('/devil-pov', loadAuthor, async (req, res) => {
   try {
     const startTime = Date.now();
     const { action = 'devilPOV' } = req.body;
@@ -555,7 +556,7 @@ app.post('/devil-pov', async (req, res) => {
 // ============================================
 // UNHINGE
 // ============================================
-async function handleUnhinge({ chapterContent, characterTags, temptation, feralMode }) {
+async function handleUnhinge({ chapterContent, characterTags, temptation, authorModels }) {
   console.log("😈 Unhinging chapter...");
 
   if (!chapterContent || chapterContent.trim().length === 0) {
@@ -570,11 +571,9 @@ async function handleUnhinge({ chapterContent, characterTags, temptation, feralM
     systemPrompt += `\n\nCHARACTER CONTEXT:\n${characterContext}\n\nYou are this character. Use their voice, thought patterns, and instincts. The darkness should come from who they are and how they think, not generic edginess. Use the context to shape how scenes are darkened, but do not invent events that aren't in the original chapter.`;
   }
 
-  const t = getTemptation(temptation);
+  const t = getTemptation(temptation, authorModels);
   systemPrompt += `\n\n${t.note}`;
-  if (feralMode) systemPrompt += `\n\n${FERAL_NOTE}`;   // <-- add
   console.log(`🌡️ Temptation level: ${t.name}`);
-  console.log(`🐺 Feral mode: ${feralMode ? 'ON' : 'off'}`);
 
   const messages = [
     { role: "system", content: systemPrompt },
@@ -584,12 +583,12 @@ async function handleUnhinge({ chapterContent, characterTags, temptation, feralM
     }
   ];
 
-  return await callAI(messages, 0.9, 3000, 'unhinge', feralMode ? FERAL_CHAIN : t.chain);
+  return await callAI(messages, t.temp, 3000, 'unhinge', t.chain);
 }
 // ============================================
 // UNLEASH
 // ============================================
-async function handleUnleash({ chapterContent, characterTags, storyTags, catalystTags, wraithrecordTags, wraithTags, lorebookTags, loreTags, temptation, feralMode }) {
+async function handleUnleash({ chapterContent, characterTags, storyTags, catalystTags, wraithrecordTags, wraithTags, lorebookTags, loreTags, temptation, authorModels }) {
   console.log("🔥 Unleashing continuation...");
 
   // Accepts either key name from the page
@@ -638,34 +637,31 @@ const chapterSummaries = relatedChapters
     systemPrompt += `\n\nLOREBOOK (WORLD RULES):\n${loreIntel}`;
   }
 
-  const t = getTemptation(temptation);
-systemPrompt += `\n\n${t.note}`;
-if (feralMode) systemPrompt += `\n\n${FERAL_NOTE}`;
-console.log(`🌡️ Temptation level: ${t.name}`);
-console.log(`🐺 Feral mode: ${feralMode ? 'ON' : 'off'}`);  
+  const t = getTemptation(temptation, authorModels);
+  systemPrompt += `\n\n${t.note}`;
+  console.log(`🌡️ Temptation level: ${t.name}`);  
 
   const messages = [
     { role: "system", content: systemPrompt },
     { role: "user", content: `Continue this story. Pick up EXACTLY where it ends and keep going:\n\n${chapterContent}` }
   ];
 
-  return await callAI(messages, 0.85, 4000, 'unleash', feralMode ? FERAL_CHAIN : t.chain);
+  return await callAI(messages, t.temp, 3000, 'unleash', t.chain);
 }
 
 // ============================================
 // NO MERCY
 // ============================================
-async function handleNoMercy({ selectedText, temptation, feralMode, catalystTags }) {
+async function handleNoMercy({ selectedText, temptation, authorModels, catalystTags }) {
   console.log("💀 No Mercy rewrite...");
 
   if (!selectedText || selectedText.trim().length === 0) {
     throw new Error("No text selected for rewrite");
   }
 
-  const t = getTemptation(temptation);
+  const t = getTemptation(temptation, authorModels);
+  systemPrompt += `\n\n${t.note}`;
   console.log(`🌡️ Temptation level: ${t.name}`);
-  const feralNote = feralMode ? `\n\n${FERAL_NOTE}` : '';
-  console.log(`🐺 Feral mode: ${feralMode ? 'ON' : 'off'}`);
 
    // OPTIONAL editing brief from catalyst tags: never required, never blocks the edit
   let catalystIntel = '';
@@ -696,13 +692,13 @@ async function handleNoMercy({ selectedText, temptation, feralMode, catalystTags
     }
   ];
 
-  return await callAI(messages, 0.9, 5500, 'noMercy', feralMode ? FERAL_CHAIN : t.chain);
+  return await callAI(messages, 5500, 'noMercy', t.temp, t.chain);
 }
 
 // ============================================
 // INVOKE
 // ============================================
-async function handleInvoke({ userPrompt, contextBefore, contextAfter, characterTags, storyTags, catalystTags, wraithrecordTags, wraithTags, lorebookTags, loreTags, temptation, feralMode }) {
+async function handleInvoke({ userPrompt, contextBefore, contextAfter, characterTags, storyTags, catalystTags, wraithrecordTags, wraithTags, lorebookTags, loreTags, temptation, authorModels }) {
   console.log("✨ Invoke starting...");
 
   // Accepts either key name from the page
@@ -747,33 +743,31 @@ Write ONLY what they asked for. Match the tone and style of the surrounding text
     systemPrompt += `\n\nLOREBOOK (WORLD RULES):\n${loreIntel}`;
   }
 
-  const t = getTemptation(temptation);
-systemPrompt += `\n\n${t.note}`;
-if (feralMode) systemPrompt += `\n\n${FERAL_NOTE}`;
-console.log(`🌡️ Temptation level: ${t.name}`);
+const t = getTemptation(temptation, authorModels);
+  systemPrompt += `\n\n${t.note}`;
+  console.log(`🌡️ Temptation level: ${t.name}`);
 
   const messages = [
     { role: "system", content: systemPrompt },
     { role: "user", content: userPrompt }
   ];
   
-  return await callAI(messages, 0.85, 5500, 'invoke', feralMode ? FERAL_CHAIN : t.chain);
+  return await callAI(messages, t.temp, 5500, 'invoke', t.chain);
 }
 
 // ============================================
 // INTENSIFY
 // ============================================
-async function handleIntensify({ selectedText, temptation, feralMode }) {
+async function handleIntensify({ selectedText, temptation, authorModels }) {
   console.log("⚡ Intensifying text...");
   
   if (!selectedText || selectedText.trim().length === 0) {
     throw new Error("No text selected to intensify");
   }
 
-  const t = getTemptation(temptation);
+ const t = getTemptation(temptation, authorModels);
+  systemPrompt += `\n\n${t.note}`;
   console.log(`🌡️ Temptation level: ${t.name}`);
-  const feralNote = feralMode ? `\n\n${FERAL_NOTE}` : '';   // <-- add
-  console.log(`🐺 Feral mode: ${feralMode ? 'ON' : 'off'}`);
   
   const messages = [
     {
@@ -786,13 +780,13 @@ async function handleIntensify({ selectedText, temptation, feralMode }) {
     }
   ];
   
-  return await callAI(messages, 0.8, 2500, 'intensify', feralMode ? FERAL_CHAIN : t.chain);
+  return await callAI(messages, 0.8, 2500, 'intensify', t.chain);
 }
 
 // ============================================
 // CHARACTER CHAT
 // ============================================
-async function handleCharacterChat({ userMessage, characterId, characterName, personaType, chatbotInstructions, pov, characterTags, storyTags, toneTags, loreRef, chapterRef, chatHistory}) {
+async function handleCharacterChat({ userMessage, characterId, characterName, personaType, chatbotInstructions, pov, characterTags, storyTags, toneTags, loreRef, chapterRef, chatHistory, authorModels}) {
   console.log("💬 Character chat starting...");
   console.log("=" .repeat(60));
   console.log("INCOMING CHAT DATA:");
@@ -933,10 +927,10 @@ console.log("📎 Lore:", lore.length, "chars | Chapter:", chapter.length, "char
     { role: "user", content: userMessage }
   ];
 
-  const chain = personaType === 'author-mode' ? AUTHOR_CHAT_CHAIN : CHAT_CHAIN;
+  const chain = getChatChain(personaType, authorModels);
   const label = personaType === 'author-mode' ? 'AuthorChat' : 'CharacterChat';
 
-  return await callAI(messages, 0.85, 1500, label, chain);
+  return await callAI(messages, personaType === 'author-mode' ? 0.7 : 0.85, 1500, label, chain);
   
 }
 // ============================================
@@ -945,6 +939,5 @@ console.log("📎 Lore:", lore.length, "chars | Chapter:", chapter.length, "char
 const PORT = process.env.PORT || 3333;
 app.listen(PORT, () => {
   console.log(`🔥 Devil Muse listening on port ${PORT}`);
-  console.log(`   Chaste: ${CHASTE_CHAIN.join(', ')} | Spice: ${SPICE_CHAIN.join(', ')}`);
-  console.log(`   API Key configured: ${process.env.OPENROUTER_API_KEY ? 'YES ✅' : 'NO ❌'}`);
+  console.log(`   Models and API keys: supplied by each author`);
 });
