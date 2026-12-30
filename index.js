@@ -101,7 +101,7 @@ function getTemptation(level) {
 // ============================================
 async function callAI(messages, temperature = 0.85, maxTokens = 5500, buttonType = null, chain = null) {
   const apiKey = process.env.OPENROUTER_API_KEY;
-  chain = chain || ((buttonType || '').startsWith('genesis') ? GENESIS_CHAIN : CHASTE_CHAIN);
+  chain = chain || CHASTE_CHAIN;
   
   if (!apiKey) {
     throw new Error("No API key configured");
@@ -527,7 +527,11 @@ app.post('/devil-pov', async (req, res) => {
       
       case 'characterChat':
         result = await handleCharacterChat(req.body);
-        break; 
+        break;
+
+      default:
+        return res.status(400).json({ error: `Unknown action: ${action}` });
+    }
 
     
     console.log(`✅ ${action} completed in ${Date.now() - startTime}ms`);
