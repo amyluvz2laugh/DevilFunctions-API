@@ -43,7 +43,6 @@ const TEMPTATION = [
   { name: 'Unrestrained', temp: 0.68, note: 'Intensity: nothing held back. Follow the scene wherever it goes.' }
 ];
 
- Replace buildChain, getTemptation and getChatChain with these ===== */
 function buildChain(models, primary, backup) {
   const chain = [models[primary], models[backup]].filter(Boolean);
   if (!chain.length) throw new Error('No model saved for this slot. Add one in My Models.');
