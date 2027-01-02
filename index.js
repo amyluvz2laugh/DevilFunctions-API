@@ -943,6 +943,140 @@ console.log("📎 Lore:", lore.length, "chars | Chapter:", chapter.length, "char
   return await callAI(messages, personaType === 'author-mode' ? 0.7 : 0.85, 1500, label, chain);
   
 }
+
+// ============================================================
+// DEVIL'S CONFESSIONAL - paste into the AUTHOR API index.js,
+// right above app.listen(...). Uses your loadAuthor, queryWixCMS,
+// getChatChain and callAI, and changes none of them.
+// ============================================================
+const LORE_TAG_FIELDS = {
+  orgTag:        { kind: 'Organization', title: 'title',           prefix: 'org' },
+  bloodlinesTag: { kind: 'Bloodline',    title: 'bloodlinestitle', prefix: 'bloodline' },
+  lawTag:        { kind: 'Law',          title: 'lawtitle',        prefix: 'law' },
+  magicTag:      { kind: 'Magic system', title: 'magicTitle',      prefix: 'magic' },
+  secretsTag:    { kind: 'Secret',       title: 'secretsTitle',    prefix: 'secret' },
+  mythTag:       { kind: 'Myth',         title: 'mythTitle',       prefix: 'myth' }
+};
+const confessCut = (v, max) => String(v || '').slice(0, max);
+const confessPlain = (v) => String(v || '')
+  .replace(/<br\s*\/?>|<\/(p|div|li|h[1-6])>/gi, '\n').replace(/<[^>]+>/g, '')
+  .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&')
+  .replace(/\n{3,}/g, '\n\n').trim();
+
+// Everything written for one lore entry: its own kind's fields first, otherwise any text on the row
+function loreText(row, field) {
+  const { title, prefix } = LORE_TAG_FIELDS[field];
+  const skip = new Set([title, ...Object.keys(LORE_TAG_FIELDS), ...Object.values(LORE_TAG_FIELDS).map(f => f.title)]);
+  const texts = Object.entries(row).filter(([k, v]) =>
+    !k.startsWith('_') && !skip.has(k) && typeof v === 'string' && v.trim() &&
+    !/^(wix:|https?:|[0-9a-f]{8}-[0-9a-f]{4}-)/i.test(v));
+  const own = texts.filter(([k]) => k.toLowerCase().startsWith(prefix));
+  return (own.length ? own : texts).map(([, v]) => confessPlain(v)).filter(Boolean).join('\n');
+}
+
+// Both lookups are limited to the author's own entries, since tags can repeat between authors
+async function confessLore(authorId, tags) {
+  if (!tags.length) return [];
+  const found = await queryWixCMS('Lorebook', {
+    _owner: { $eq: authorId },
+    $or: Object.keys(LORE_TAG_FIELDS).map(f => ({ [f]: { $in: tags } }))
+  }, 50);
+  const entries = [];
+  for (const item of found?.items || []) {
+    const row = item.data || {};
+    for (const [field, { kind, title }] of Object.entries(LORE_TAG_FIELDS)) {
+      const tag = [].concat(row[field] || []).find(t => tags.includes(t));
+      if (tag) entries.push({ tag, text: confessCut(`[${kind}: ${row[title] || tag}]\n${loreText(row, field)}`, 4000) });
+    }
+  }
+  return entries;
+}
+
+async function confessStoryBible(authorId, storyTag) {
+  if (!storyTag) return '';
+  const mine = { _owner: { $eq: authorId } };
+  const bibleIn = (res) => (res?.items || []).map(i => confessPlain(i.data?.storyBible)).find(Boolean) || '';
+  const bible = bibleIn(await queryWixCMS('Chapters', { ...mine, storyTag: { $eq: storyTag } }, 50));
+  if (bible) return bible;
+  // the tag may only be on the story itself
+  const story = (await queryWixCMS('Stories', { ...mine, storyTag: { $eq: storyTag } }, 1))?.items?.[0];
+  const storyId = story?.data?._id || story?.id;
+  return storyId ? bibleIn(await queryWixCMS('Chapters', { ...mine, story: { $eq: storyId } }, 50)) : '';
+}
+
+// Reads who is asking before loadAuthor removes the token
+const confessAuthor = (req, res, next) => {
+  try { req.authorId = memberFromToken(req.body?.authorToken); } catch (e) { req.authorId = null; }
+  next();
+};
+const confessMonster = (req, res, next) =>
+  String(req.body.authorModels?.plan || '').toLowerCase().includes('monster') ? next()
+    : res.status(403).json({ success: false, error: 'Your own API comes with the Monster plan.' });
+const confessGate = [express.json({ limit: '1mb' }), confessAuthor, loadAuthor, confessMonster];
+
+app.post('/confessional', confessGate, async (req, res) => {
+  try {
+    const { userMessage, name, soulHunger, traits, prompt, memory, username, chatHistory, storyTag, loreTags, authorModels } = req.body;
+    if (!userMessage || !String(userMessage).trim()) {
+      return res.status(400).json({ success: false, error: 'No message provided' });
+    }
+    const tags = (Array.isArray(loreTags) ? loreTags : []).map(t => confessCut(t, 120)).filter(Boolean).slice(0, 8);
+    const quiet = (label, empty) => (e) => { console.error(`❌ Confessional ${label}:`, e.message); return empty; };
+    const [lore, bible] = await Promise.all([
+      confessLore(req.authorId, tags).catch(quiet('lore', [])),
+      confessStoryBible(req.authorId, confessCut(storyTag, 120)).catch(quiet('story bible', ''))
+    ]);
+    console.log(`📎 Confessional: ${lore.length}/${tags.length} lore, story bible ${bible.length} chars`);
+
+    let system = `You are ${confessCut(name, 120)}, a dark and complex character. Stay in character at all times. Be dark, intense, and true to your nature. Be creative while driving the conversation forward. Write physical actions in (parentheses). Keep responses short. Everyone in this conversation is an adult.\n\n`;
+    if (prompt) system += `YOUR CORE PERSONALITY:\n${confessCut(prompt, 20000)}\n\n`;
+    if (soulHunger) system += `YOUR SOUL HUNGER (what drives you):\n${confessCut(soulHunger, 1000)}\n\n`;
+    if (Array.isArray(traits) && traits.length) system += `YOUR VEIN TRAITS: ${confessCut(traits.join(', '), 1000)}\n\n`;
+    if (username) system += `You are speaking with ${confessCut(username, 60)}.\n\n`;
+    if (bible) system += `STORY BIBLE (the world you live in, treat it as true):\n${confessCut(bible, 24000)}\n\n`;
+    if (lore.length) system += `LORE YOU KNOW:\n${lore.map(l => l.text).join('\n\n')}\n\n`;
+    if (memory) system += `WHAT YOU REMEMBER OF EARLIER CONFESSIONS:\n${confessCut(memory, 4000)}\n`;
+
+    const messages = [
+      { role: 'system', content: system },
+      ...confessHistory(chatHistory),
+      { role: 'user', content: confessCut(userMessage, 6000) }
+    ];
+    // the author's own chat1 / chatBackup1
+    const reply = String(await callAI(messages, 0.85, 1500, 'Confessional', getChatChain('character', authorModels)) || '').trim();
+    if (!reply) throw new Error('Your model sent back an empty reply.');
+
+    const foundLore = new Set(lore.map(l => l.tag));
+    res.json({ success: true, reply, missing: [...tags.filter(t => !foundLore.has(t)), ...(storyTag && !bible ? [storyTag] : [])] });
+  } catch (error) {
+    console.error('❌ Confessional:', error.message);
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+const confessHistory = (list) => (Array.isArray(list) ? list : []).slice(-30).map(m => ({
+  role: m.role === 'assistant' ? 'assistant' : 'user',
+  content: confessCut(m.content, 6000)
+}));
+
+// Rolling memory, on the author's own model
+app.post('/confessional/memory', confessGate, async (req, res) => {
+  try {
+    const { name, memory, chatHistory, authorModels } = req.body;
+    const talk = confessHistory(chatHistory)
+      .map(m => `${m.role === 'assistant' ? confessCut(name, 120) : 'Author'}: ${m.content}`).join('\n');
+    const messages = [
+      { role: 'system', content: 'You keep the running memory of a roleplay chat. Merge the old memory with the new messages into one plain summary under 250 words. Keep names, facts, promises, secrets, decisions and where the relationship stands. Drop small talk. Return only the summary.' },
+      { role: 'user', content: `OLD MEMORY:\n${confessCut(memory, 4000) || 'None yet.'}\n\nNEW MESSAGES:\n${talk}` }
+    ];
+    const updated = String(await callAI(messages, 0.3, 600, 'ConfessionalMemory', getChatChain('character', authorModels)) || '').trim();
+    if (!updated) throw new Error('Empty memory');
+    res.json({ success: true, memory: updated });
+  } catch (error) {
+    console.error('❌ Confessional memory:', error.message);
+    res.status(500).json({ success: false });
+  }
+});
 // ============================================
 // START SERVER
 // ============================================
