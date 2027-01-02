@@ -950,12 +950,12 @@ console.log("📎 Lore:", lore.length, "chars | Chapter:", chapter.length, "char
 // getChatChain and callAI, and changes none of them.
 // ============================================================
 const LORE_TAG_FIELDS = {
-  orgTag:        { kind: 'Organization', title: 'title',           prefix: 'org' },
-  bloodlinesTag: { kind: 'Bloodline',    title: 'bloodlinestitle', prefix: 'bloodline' },
-  lawTag:        { kind: 'Law',          title: 'lawtitle',        prefix: 'law' },
-  magicTag:      { kind: 'Magic system', title: 'magicTitle',      prefix: 'magic' },
-  secretsTag:    { kind: 'Secret',       title: 'secretsTitle',    prefix: 'secret' },
-  mythTag:       { kind: 'Myth',         title: 'mythTitle',       prefix: 'myth' }
+  orgTag:        { kind: 'Organization', title: 'title' },
+  bloodlinesTag: { kind: 'Bloodline',    title: 'bloodlinestitle' },
+  lawTag:        { kind: 'Law',          title: 'lawtitle' },
+  magicTag:      { kind: 'Magic system', title: 'magicTitle' },
+  secretsTag:    { kind: 'Secret',       title: 'secretsTitle' },
+  mythTag:       { kind: 'Myth',         title: 'mythTitle' }
 };
 const confessCut = (v, max) => String(v || '').slice(0, max);
 const confessPlain = (v) => String(v || '')
@@ -963,15 +963,14 @@ const confessPlain = (v) => String(v || '')
   .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&')
   .replace(/\n{3,}/g, '\n\n').trim();
 
-// Everything written for one lore entry: its own kind's fields first, otherwise any text on the row
-function loreText(row, field) {
-  const { title, prefix } = LORE_TAG_FIELDS[field];
-  const skip = new Set([title, ...Object.keys(LORE_TAG_FIELDS), ...Object.values(LORE_TAG_FIELDS).map(f => f.title)]);
-  const texts = Object.entries(row).filter(([k, v]) =>
-    !k.startsWith('_') && !skip.has(k) && typeof v === 'string' && v.trim() &&
-    !/^(wix:|https?:|[0-9a-f]{8}-[0-9a-f]{4}-)/i.test(v));
-  const own = texts.filter(([k]) => k.toLowerCase().startsWith(prefix));
-  return (own.length ? own : texts).map(([, v]) => confessPlain(v)).filter(Boolean).join('\n');
+// Each Lorebook entry is its own row, so all the text on the row belongs to that entry.
+// Tags, titles, images, links and ids are left out.
+function loreText(row) {
+  const skip = new Set([...Object.keys(LORE_TAG_FIELDS), ...Object.values(LORE_TAG_FIELDS).map(f => f.title)]);
+  return Object.entries(row)
+    .filter(([k, v]) => !k.startsWith('_') && !skip.has(k) && typeof v === 'string' &&
+      !/^(wix:|https?:|[0-9a-f]{8}-[0-9a-f]{4}-)/i.test(v))
+    .map(([, v]) => confessPlain(v)).filter(Boolean).join('\n');
 }
 
 // Both lookups are limited to the author's own entries, since tags can repeat between authors
@@ -986,7 +985,7 @@ async function confessLore(authorId, tags) {
     const row = item.data || {};
     for (const [field, { kind, title }] of Object.entries(LORE_TAG_FIELDS)) {
       const tag = [].concat(row[field] || []).find(t => tags.includes(t));
-      if (tag) entries.push({ tag, text: confessCut(`[${kind}: ${row[title] || tag}]\n${loreText(row, field)}`, 4000) });
+      if (tag) entries.push({ tag, text: confessCut(`[${kind}: ${row[title] || tag}]\n${loreText(row)}`, 4000) });
     }
   }
   return entries;
@@ -1077,6 +1076,7 @@ app.post('/confessional/memory', confessGate, async (req, res) => {
     res.status(500).json({ success: false });
   }
 });
+
 // ============================================
 // START SERVER
 // ============================================
