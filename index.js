@@ -1008,9 +1008,28 @@ const confessAuthor = (req, res, next) => {
   try { req.authorId = memberFromToken(req.body?.authorToken); } catch (e) { req.authorId = null; }
   next();
 };
-const confessMonster = (req, res, next) =>
-  String(req.body.authorModels?.plan || '').toLowerCase().includes('monster') ? next()
-    : res.status(403).json({ success: false, error: 'Your own API comes with the Monster plan.' });
+// Wix only hands a pass to Monster authors. This is the second look, and it only turns someone
+// away when their plan is known and is something else.
+const confessMonster = async (req, res, next) => {
+  try {
+    let member = req.body.authorModels || {};
+    if (!member.plan) {
+      // loadAuthor looks the member up by _owner; some rows carry the member id as _id instead
+      const byId = await queryWixCMS('Members', { _id: { $eq: req.authorId } }, 1);
+      member = byId?.items?.[0]?.data || member;
+      req.body.authorModels = member;
+    }
+    const plan = String(member.plan || '').toLowerCase();
+    console.log(`🔑 Confessional: plan "${plan || 'not found'}", model ${member.chat1 || 'not set'}`);
+    if (plan && !plan.includes('monster')) {
+      return res.status(403).json({ success: false, error: `Your own API comes with the Monster plan. Yours reads "${plan}".` });
+    }
+    next();
+  } catch (error) {
+    console.error('❌ Confessional member lookup:', error.message);
+    res.status(500).json({ success: false, error: 'Could not read your member profile.' });
+  }
+};
 const confessGate = [express.json({ limit: '1mb' }), confessAuthor, loadAuthor, confessMonster];
 
 app.post('/confessional', confessGate, async (req, res) => {
